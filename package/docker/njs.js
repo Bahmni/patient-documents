@@ -6,10 +6,38 @@
  * Copyright 2026. 
  */
 
+// Collapses `.` and `..` segments by hand (njs does not reliably ship Node's
+// `path` module), so a path with more `..` segments than real ones can never
+// escape above the root: popping an empty stack is a no-op, not an escape.
+function normalizePath(path) {
+	const parts = path.split('/')
+	const stack = []
+	for (let i = 0; i < parts.length; i++) {
+		const part = parts[i]
+		if (part === '' || part === '.') continue
+		if (part === '..') {
+			stack.pop()
+		} else {
+			stack.push(part)
+		}
+	}
+	return '/' + stack.join('/')
+}
+
+const ALLOWED_DOCUMENT_ROOTS = ['/document_images/', '/uploaded_results/', '/uploaded-files/']
+
+function isWithinAllowedRoot(path) {
+	for (let i = 0; i < ALLOWED_DOCUMENT_ROOTS.length; i++) {
+		if (path.indexOf(ALLOWED_DOCUMENT_ROOTS[i]) === 0) return true
+	}
+	return false
+}
+
 function getRequestedDocumentPath(request) {
 	const decodedPath = decodeURI(request.args["requested_document"])
-	request.headersOut["x-requested-documents"] = decodedPath
-	return decodedPath
+	const resolved = normalizePath(decodedPath)
+	request.headersOut["x-requested-documents"] = resolved
+	return resolved
 }
 
 function isAuthorized(userPrivileges) {
@@ -32,6 +60,11 @@ function isAuthorized(userPrivileges) {
 
 function auth(request) {
 	const documentPath = getRequestedDocumentPath(request)
+	if (!isWithinAllowedRoot(documentPath)) {
+		request.log(`Refused document request outside the allowed document roots: ${documentPath}`)
+		request.return(403)
+		return
+	}
 	request.log(`Authenticating for Document request: ${documentPath}`)
 	request.subrequest(
 		`/openmrs/session/verify`,

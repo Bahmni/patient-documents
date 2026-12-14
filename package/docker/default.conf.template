@@ -3,6 +3,20 @@ js_import /etc/nginx/conf.d/njs.js;
 
 js_set $requested_document njs.getRequestedDocumentPath;
 
+# Content types a browser will render as an active document (and so run script
+# from, in the EMR's origin). Only these are forced to download and sandboxed;
+# images, PDFs and video must keep displaying inline in the Bahmni UI.
+# An empty value makes add_header skip the header entirely.
+map $sent_http_content_type $active_content_disposition {
+    default                       "";
+    ~*(html|xml|svg|mathml)       "attachment";
+}
+
+map $sent_http_content_type $active_content_csp {
+    default                       "";
+    ~*(html|xml|svg|mathml)       "default-src 'none'; sandbox";
+}
+
 server {
     listen       80;
     listen  [::]:80;
@@ -49,6 +63,13 @@ server {
     
     location /document/fetch {
         internal;
+        # nosniff on everything, so a file can never be reinterpreted as HTML.
+        # Active content types (HTML/XML/SVG) are additionally forced to
+        # download and sandboxed, so a stored script file can never execute in
+        # the EMR's origin. Images and PDFs are left to display inline.
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Content-Disposition $active_content_disposition always;
+        add_header Content-Security-Policy $active_content_csp always;
         try_files $requested_document $requested_document/ =404;
     }
 
